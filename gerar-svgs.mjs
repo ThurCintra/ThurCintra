@@ -1,241 +1,214 @@
-// Gera os SVGs animados do README do perfil (pasta assets/).
-// Uso:  node gerar-svgs.mjs
-// Para mudar as frases que "digitam" no banner, edite PHRASES abaixo.
-// As animações usam SMIL/CSS dentro do SVG, que o GitHub mostra normalmente.
-import { mkdirSync, writeFileSync } from 'node:fs'
+// Gera o topo do README do perfil, nas versões clara e escura:
+//   assets/topo-claro.svg  e  assets/topo-escuro.svg
+//
+// Mesma identidade do portfólio ("Detectado"): o nome em Archivo larga e a selfie com as
+// caixas de detecção no estilo do YOLOv8 (pessoa 0.97, celular 0.91).
+//
+// O GitHub mostra SVGs dentro de <img>, onde fontes da web e arquivos externos não carregam.
+// Por isso todo texto vira contorno (<path>) da Archivo Variable e a selfie (assets/avatar.jpg)
+// entra no próprio SVG como data URI.
+//
+// Uso:
+//   npm install          instala fontkit, wawoff2 e @fontsource-variable/archivo (package.json)
+//   node gerar-svgs.mjs
+import { readFileSync, writeFileSync } from 'node:fs'
+import * as fontkit from 'fontkit'
+import wawoff2 from 'wawoff2'
 
-// Cada frase deve ter no máximo ~32 caracteres para caber no terminal.
-const PHRASES = [
-  'Desenvolvedor em formação',
-  'IA & Cibersegurança',
-  'React · Node.js · Python · C#',
-  'Electron · .NET · YOLOv8',
-  'Aberto a estágio / júnior',
+const raiz = (caminho) => new URL(caminho, import.meta.url)
+
+/* ------------------------------------------------------------------ */
+/* Conteúdo                                                            */
+/* ------------------------------------------------------------------ */
+const NOME = ['Arthur', 'Cintra']
+// Uma frase só, quebrada em duas linhas para continuar legível no celular.
+const FRASE = ['Desenvolvedor em formação,', 'com foco em IA e cibersegurança.']
+// Caixas na selfie (pixels da imagem de 320×320; bordas externas da linha).
+const DETECCOES = [
+  { classe: 'pessoa', confianca: '0.97', caixa: [88, 48, 306, 320], cor: 'deteccao' },
+  { classe: 'celular', confianca: '0.91', caixa: [197, 88, 259, 208], cor: 'celular' },
 ]
 
-const C = {
-  bg: '#0B0F14',
-  surface: '#121A23',
-  surface2: '#18222D',
-  line: '#233040',
-  fg: '#E6EDF3',
-  muted: '#93A1AE',
-  accent: '#34D399',
-  accent2: '#A78BFA',
+/* ------------------------------------------------------------------ */
+/* Cores do DESIGN.md do portfólio                                     */
+/* ------------------------------------------------------------------ */
+const TEMAS = {
+  claro: {
+    tinta: '#15171A',
+    grafite: '#5A5F67',
+    deteccao: '#D7262B',
+    textoDeteccao: '#FFFFFF',
+    celular: '#3DDB86',
+    textoCelular: '#15171A',
+  },
+  escuro: {
+    tinta: '#EDEEF0',
+    grafite: '#A0A5AD',
+    deteccao: '#FF5C5C',
+    textoDeteccao: '#131416',
+    celular: '#3DDB86',
+    textoCelular: '#131416',
+  },
 }
-const MONO = "ui-monospace, 'Cascadia Code', 'JetBrains Mono', Consolas, 'Courier New', monospace"
-const SANS = "'Segoe UI', -apple-system, 'Helvetica Neue', Arial, sans-serif"
-const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-
-mkdirSync('assets', { recursive: true })
 
 /* ------------------------------------------------------------------ */
-/* Banner do topo: nome com brilho, terminal que digita as frases      */
+/* Tipografia: Archivo Variable, a largura (wdth) faz a hierarquia     */
 /* ------------------------------------------------------------------ */
-function header() {
-  const W = 1200
-  const H = 330
-  const fs = 24 // fonte do terminal
-  const cw = fs * 0.6 // largura aproximada de um caractere monoespaçado
-  const tx = 660 // início do texto digitado
-  const ty = 246
-  const per = 4.5 // segundos por frase
-  const total = per * PHRASES.length
+const ESTILOS = {
+  display: { wdth: 125, wght: 800, tamanho: 120, tracking: -0.02, entrelinha: 0.9 },
+  leitura: { wdth: 100, wght: 400, tamanho: 30, tracking: 0, entrelinha: 1.3 },
+  rotulo: { wdth: 87.5, wght: 600, tamanho: 15, tracking: 0, tnum: true },
+}
 
-  // Cada frase: digita (40%), espera (35%), apaga (15%), pausa (10%)
-  const phraseEls = PHRASES.map((p, i) => {
-    const w = Math.ceil(p.length * cw) + 4
-    const s = (i * per) / total
-    const k = (f) => +(s + (f * per) / total).toFixed(4)
-    const keyTimes = [0, k(0), k(0.4), k(0.75), k(0.9), 1]
-    const vals = [0, 0, w, w, 0, 0]
-    const fixed = keyTimes.map((t, j) => (j > 0 && t <= keyTimes[j - 1] ? keyTimes[j - 1] + 0.0001 : t))
-    return `
-    <clipPath id="clip${i}"><rect x="${tx}" y="${ty - fs}" height="${fs + 10}" width="0">
-      <animate attributeName="width" dur="${total}s" repeatCount="indefinite" values="${vals.join(';')}" keyTimes="${fixed.join(';')}" />
-    </rect></clipPath>
-    <text x="${tx}" y="${ty}" clip-path="url(#clip${i})" class="type">${esc(p)}</text>`
+// fontkit não aplica os eixos variáveis nos contornos de um WOFF2; depois de
+// descomprimido para TTF (wawoff2), aplica normalmente.
+const woff2 = readFileSync(raiz('./node_modules/@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2'))
+const archivo = fontkit.create(Buffer.from(await wawoff2.decompress(woff2)))
+const instancias = new Map()
+const instancia = ({ wdth, wght }) => {
+  const chave = `${wdth}/${wght}`
+  if (!instancias.has(chave)) instancias.set(chave, archivo.getVariation({ wdth, wght }))
+  return instancias.get(chave)
+}
+
+const num = (v) => String(Math.round(v * 100) / 100)
+
+// Converte uma linha de texto em um único path, com a linha de base em (x, y).
+// alinhar: 'tinta' encosta o primeiro traço visível em x (alinhamento óptico à esquerda).
+function linha(texto, estilo, x, y, { alinhar = 'tinta' } = {}) {
+  const fonte = instancia(estilo)
+  const upm = fonte.unitsPerEm
+  const s = estilo.tamanho / upm
+  const run = fonte.layout(texto, estilo.tnum ? ['tnum'] : [])
+  const glifos = []
+  let pen = 0
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  run.glyphs.forEach((g, i) => {
+    const p = run.positions[i]
+    const ox = pen + p.xOffset
+    const oy = p.yOffset
+    const bb = g.path.bbox
+    if (g.path.commands.length) {
+      minX = Math.min(minX, ox + bb.minX)
+      maxX = Math.max(maxX, ox + bb.maxX)
+      minY = Math.min(minY, oy + bb.minY)
+      maxY = Math.max(maxY, oy + bb.maxY)
+      glifos.push({ g, ox, oy })
+    }
+    pen += p.xAdvance + (i < run.glyphs.length - 1 ? estilo.tracking * upm : 0)
   })
-
-  // Cursor acompanha o fim do texto
-  const curTimes = [0]
-  const curVals = [tx]
-  PHRASES.forEach((p, i) => {
-    const w = Math.ceil(p.length * cw) + 4
-    const s = (i * per) / total
-    const k = (f) => +(s + (f * per) / total).toFixed(4)
-    curTimes.push(k(0.0001), k(0.4), k(0.75), k(0.9))
-    curVals.push(tx, tx + w, tx + w, tx)
-  })
-  curTimes.push(1)
-  curVals.push(tx)
-  for (let j = 1; j < curTimes.length; j++) if (curTimes[j] <= curTimes[j - 1]) curTimes[j] = +(curTimes[j - 1] + 0.0001).toFixed(4)
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="t d">
-  <title id="t">Arthur Cintra</title>
-  <desc id="d">Desenvolvedor em formação com foco em Inteligência Artificial e Cibersegurança. Franca, SP.</desc>
-  <defs>
-    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
-      <circle cx="1.5" cy="1.5" r="1.2" fill="#94A3B8" fill-opacity=".14" />
-    </pattern>
-    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
-      <stop offset="0" stop-color="${C.accent}" stop-opacity=".35" />
-      <stop offset="1" stop-color="${C.accent}" stop-opacity="0" />
-    </radialGradient>
-    <radialGradient id="glow2" cx="50%" cy="50%" r="50%">
-      <stop offset="0" stop-color="${C.accent2}" stop-opacity=".28" />
-      <stop offset="1" stop-color="${C.accent2}" stop-opacity="0" />
-    </radialGradient>
-    <linearGradient id="name" x1="0" x2="1" y1="0" y2="0">
-      <stop offset="0" stop-color="${C.fg}" />
-      <stop offset=".45" stop-color="${C.fg}" />
-      <stop offset=".5" stop-color="${C.accent}" />
-      <stop offset=".55" stop-color="${C.fg}" />
-      <stop offset="1" stop-color="${C.fg}" />
-      <animateTransform attributeName="gradientTransform" type="translate" values="-1 0;1 0" dur="5s" repeatCount="indefinite" />
-    </linearGradient>
-    <linearGradient id="scan" x1="0" x2="0" y1="0" y2="1">
-      <stop offset="0" stop-color="${C.accent}" stop-opacity="0" />
-      <stop offset=".5" stop-color="${C.accent}" stop-opacity=".09" />
-      <stop offset="1" stop-color="${C.accent}" stop-opacity="0" />
-    </linearGradient>
-    <clipPath id="frame"><rect width="${W}" height="${H}" rx="18" /></clipPath>
-    <style>
-      .type { font: 500 ${fs}px ${MONO}; fill: ${C.accent}; }
-      .mono { font-family: ${MONO}; }
-      .blink { animation: blink 1.1s steps(1) infinite; }
-      @keyframes blink { 50% { opacity: 0; } }
-      .float { animation: float 6s ease-in-out infinite; }
-      .float2 { animation: float 8s ease-in-out infinite reverse; }
-      @keyframes float { 50% { transform: translate(30px, 18px); } }
-      .rise { animation: rise .9s ease-out both; }
-      .rise2 { animation: rise .9s .25s ease-out both; }
-      .rise3 { animation: rise .9s .5s ease-out both; }
-      @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
-      .pulse { animation: pulse 2s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
-      @keyframes pulse { 50% { opacity: .35; transform: scale(1.6); } }
-      @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
-    </style>
-  </defs>
-
-  <g clip-path="url(#frame)">
-    <rect width="${W}" height="${H}" fill="${C.bg}" />
-    <rect width="${W}" height="${H}" fill="url(#dots)" />
-    <circle class="float" cx="230" cy="40" r="260" fill="url(#glow)" />
-    <circle class="float2" cx="1080" cy="320" r="240" fill="url(#glow2)" />
-    <rect width="${W}" height="120" fill="url(#scan)">
-      <animate attributeName="y" values="-120;${H}" dur="6s" repeatCount="indefinite" />
-    </rect>
-  </g>
-  <rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" rx="18" fill="none" stroke="${C.line}" />
-
-  <!-- Lado esquerdo: identidade -->
-  <g class="rise">
-    <text x="64" y="92" class="mono" font-size="20" fill="${C.accent}">~/arthur.cintra</text>
-  </g>
-  <g class="rise2">
-    <text x="60" y="168" font-family="${SANS}" font-size="72" font-weight="700" fill="url(#name)" letter-spacing="-1.5">Arthur Cintra</text>
-  </g>
-  <g class="rise3">
-    <text x="64" y="214" font-family="${SANS}" font-size="22" fill="${C.muted}">Técnico em Desenvolvimento de Sistemas · SENAI</text>
-    <circle class="pulse" cx="72" cy="258" r="6" fill="${C.accent}" />
-    <circle cx="72" cy="258" r="6" fill="${C.accent}" />
-    <text x="88" y="265" class="mono" font-size="18" fill="${C.fg}">Franca, SP · online</text>
-  </g>
-
-  <!-- Lado direito: janela de terminal -->
-  <g class="rise2">
-    <rect x="630" y="70" width="520" height="210" rx="14" fill="${C.surface}" stroke="${C.line}" />
-    <path d="M630 84a14 14 0 0 1 14-14h492a14 14 0 0 1 14 14v26H630z" fill="${C.surface2}" />
-    <line x1="630" y1="110" x2="1150" y2="110" stroke="${C.line}" />
-    <circle cx="656" cy="90" r="6.5" fill="#FF5F57" />
-    <circle cx="678" cy="90" r="6.5" fill="#FEBC2E" />
-    <circle cx="700" cy="90" r="6.5" fill="#28C840" />
-    <text x="722" y="95" class="mono" font-size="15" fill="${C.muted}">arthur@franca: ~</text>
-    <text x="656" y="152" class="mono" font-size="20"><tspan fill="${C.accent}">$ </tspan><tspan fill="${C.fg}">whoami</tspan></text>
-    <text x="656" y="182" class="mono" font-size="18" fill="${C.muted}">Arthur Cintra de Lacerda</text>
-    <text x="640" y="${ty}" class="mono" font-size="${fs}" fill="${C.accent}" text-anchor="start">›</text>
-    ${phraseEls.join('')}
-    <rect y="${ty - fs + 4}" width="12" height="${fs}" fill="${C.accent}" class="blink">
-      <animate attributeName="x" dur="${total}s" repeatCount="indefinite" values="${curVals.join(';')}" keyTimes="${curTimes.join(';')}" />
-    </rect>
-  </g>
-</svg>
-`
-}
-
-/* ------------------------------------------------------------------ */
-/* Título de seção animado: "// texto" com sublinhado que corre       */
-/* ------------------------------------------------------------------ */
-function sectionTitle(file, label, color = C.accent) {
-  const w = 900
-  const textW = Math.ceil((label.length + 3) * 22 * 0.6) + 10
-  return [
-    file,
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="54" viewBox="0 0 ${w} 54" role="img" aria-label="${esc(label)}">
-  <title>${esc(label)}</title>
-  <defs>
-    <linearGradient id="g" x1="0" x2="1">
-      <stop offset="0" stop-color="${color}" stop-opacity="0" />
-      <stop offset=".5" stop-color="${color}" />
-      <stop offset="1" stop-color="${color}" stop-opacity="0" />
-    </linearGradient>
-    <style>
-      .t { font: 600 22px ${MONO}; }
-      .in { animation: in .8s ease-out both; }
-      @keyframes in { from { opacity: 0; transform: translateX(-12px); } }
-      @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
-    </style>
-  </defs>
-  <g class="in">
-    <text x="2" y="30" class="t"><tspan fill="${color}">// </tspan><tspan fill="#C9D1D9">${esc(label)}</tspan></text>
-  </g>
-  <rect x="2" y="44" width="${w - 4}" height="1" fill="#30363D" />
-  <rect y="43" width="160" height="3" rx="1.5" fill="url(#g)">
-    <animate attributeName="x" values="-160;${w}" dur="3.5s" repeatCount="indefinite" />
-  </rect>
-  <rect x="2" y="43" width="${textW}" height="3" rx="1.5" fill="${color}" opacity=".9">
-    <animate attributeName="width" values="0;${textW}" dur=".9s" fill="freeze" />
-  </rect>
-</svg>
-`,
-  ]
-}
-
-/* ------------------------------------------------------------------ */
-/* Rodapé: ondas em movimento                                          */
-/* ------------------------------------------------------------------ */
-function footer() {
-  const W = 1200
-  const H = 140
-  const wave = (amp, off) => {
-    const pts = []
-    for (let x = 0; x <= W * 2; x += 60) pts.push(`${x},${70 + Math.sin((x + off) / 95) * amp}`)
-    return `M0,${H} L${pts.join(' L')} L${W * 2},${H} Z`
+  const dx = alinhar === 'tinta' ? x - minX * s : x
+  const px = (vx, ox) => num(dx + (ox + vx) * s)
+  const py = (vy, oy) => num(y - (oy + vy) * s)
+  let d = ''
+  for (const { g, ox, oy } of glifos) {
+    for (const { command, args } of g.path.commands) {
+      if (command === 'moveTo') d += `M${px(args[0], ox)} ${py(args[1], oy)}`
+      else if (command === 'lineTo') d += `L${px(args[0], ox)} ${py(args[1], oy)}`
+      else if (command === 'quadraticCurveTo') d += `Q${px(args[0], ox)} ${py(args[1], oy)} ${px(args[2], ox)} ${py(args[3], oy)}`
+      else if (command === 'bezierCurveTo') d += `C${px(args[0], ox)} ${py(args[1], oy)} ${px(args[2], ox)} ${py(args[3], oy)} ${px(args[4], ox)} ${py(args[5], oy)}`
+      else if (command === 'closePath') d += 'Z'
+    }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Rodapé decorativo">
-  <title>Obrigado pela visita!</title>
+  return {
+    d,
+    avanco: pen * s,
+    tinta: { esquerda: dx + minX * s, direita: dx + maxX * s, topo: y - maxY * s, base: y - minY * s },
+  }
+}
+
+// Medidas de um texto sem posicionar (para calcular o layout antes de desenhar).
+const medir = (texto, estilo) => linha(texto, estilo, 0, 0)
+
+/* ------------------------------------------------------------------ */
+/* Layout (1 unidade ≈ 1 px com o README na largura do desktop)        */
+/* ------------------------------------------------------------------ */
+const W = 880
+const FOTO = 320
+const LINHA_CAIXA = 3
+const ABA = { altura: 22, folga: 7 }
+
+const { display, leitura, rotulo } = ESTILOS
+const capDisplay = (archivo.capHeight / archivo.unitsPerEm) * display.tamanho
+const topoTinta = Math.max(...NOME.map((t) => -medir(t, display).tinta.topo))
+
+// O topo das maiúsculas do nome alinha com o topo da foto; a linha de base da frase, com a base.
+const fotoY = Math.ceil(topoTinta - capDisplay)
+const fotoX = W - FOTO
+const base1 = fotoY + capDisplay
+const base2 = base1 + display.tamanho * display.entrelinha
+const baseFrase = fotoY + FOTO
+// Folga embaixo para o texto do README não colar na frase (o <img> não tem margem própria).
+const H = Math.ceil(baseFrase + 32)
+
+const desenhoNome = NOME.map((t, i) => linha(t, display, 0, i === 0 ? base1 : base2))
+const desenhoFrase = FRASE.map((t, i) => linha(t, leitura, 0, baseFrase - (FRASE.length - 1 - i) * leitura.tamanho * leitura.entrelinha))
+
+const larguraTexto = Math.max(...desenhoNome.map((l) => l.tinta.direita), ...desenhoFrase.map((l) => l.tinta.direita))
+if (larguraTexto > fotoX - 32) throw new Error(`O texto (${larguraTexto.toFixed(0)}px) encosta na foto (${fotoX}px).`)
+
+function deteccao({ classe, confianca, caixa: [x1, y1, x2, y2], cor }, tema) {
+  const ox = fotoX
+  const oy = fotoY
+  const meia = LINHA_CAIXA / 2
+  const texto = `${classe} ${confianca}`
+  const m = medir(texto, rotulo)
+  const abaL = Math.ceil(m.avanco + ABA.folga * 2)
+  const abaX = ox + x1
+  const abaY = oy + y1 - ABA.altura
+  const capRotulo = (archivo.capHeight / archivo.unitsPerEm) * rotulo.tamanho
+  const baseRotulo = abaY + (ABA.altura + capRotulo) / 2
+  const r = linha(texto, rotulo, abaX + ABA.folga, baseRotulo, { alinhar: 'avanco' })
+  const corCaixa = tema[cor]
+  const corTexto = cor === 'celular' ? tema.textoCelular : tema.textoDeteccao
+  return `
+  <g class="alvo ${classe}">
+    <rect class="caixa" x="${ox + x1 + meia}" y="${oy + y1 + meia}" width="${x2 - x1 - LINHA_CAIXA}" height="${y2 - y1 - LINHA_CAIXA}" fill="none" stroke="${corCaixa}" stroke-width="${LINHA_CAIXA}" />
+    <g class="aba">
+      <rect x="${abaX}" y="${abaY}" width="${abaL}" height="${ABA.altura + LINHA_CAIXA}" fill="${corCaixa}" />
+      <path fill="${corTexto}" d="${r.d}" />
+    </g>
+  </g>`
+}
+
+const avatar = readFileSync(raiz('./assets/avatar.jpg')).toString('base64')
+
+function topo(tema) {
+  const t = TEMAS[tema]
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="titulo descricao">
+  <title id="titulo">Arthur Cintra</title>
+  <desc id="descricao">${FRASE.join(' ')} Selfie com caixas de detecção no estilo do YOLOv8: pessoa 0.97 e celular 0.91.</desc>
   <style>
-    .w1 { animation: slide 9s linear infinite; }
-    .w2 { animation: slide 14s linear infinite reverse; }
-    @keyframes slide { to { transform: translateX(-${(95 * 2 * Math.PI * 2).toFixed(1)}px); } }
-    .txt { font: 600 20px ${MONO}; }
-    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+    /* Uma animação só: as caixas travam no alvo e depois aparece a aba com classe e confiança. */
+    .caixa { transform-box: fill-box; transform-origin: center; animation: trava .8s cubic-bezier(.2, .8, .2, 1) both; }
+    .aba { animation: surge .2s .75s both; }
+    .celular .caixa { animation-delay: .3s; }
+    .celular .aba { animation-delay: 1.05s; }
+    @keyframes trava {
+      from { opacity: 0; transform: scale(1.3); }
+      40% { opacity: 1; }
+      70% { transform: scale(.97); }
+      to { opacity: 1; transform: none; }
+    }
+    @keyframes surge { from { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .caixa, .aba { animation: none; } }
   </style>
-  <path class="w2" d="${wave(14, 40)}" fill="${C.accent2}" fill-opacity=".18" />
-  <path class="w1" d="${wave(18, 0)}" fill="${C.accent}" fill-opacity=".22" />
-  <text x="${W / 2}" y="${H - 26}" text-anchor="middle" class="txt"><tspan fill="${C.accent}">$ </tspan><tspan fill="#E6EDF3">echo "obrigado pela visita!"</tspan></text>
+  <clipPath id="foto"><rect x="${fotoX}" y="${fotoY}" width="${FOTO}" height="${FOTO}" /></clipPath>
+  <path fill="${t.tinta}" d="${desenhoNome.map((l) => l.d).join('')}" />
+  <path fill="${t.grafite}" d="${desenhoFrase.map((l) => l.d).join('')}" />
+  <image x="${fotoX}" y="${fotoY}" width="${FOTO}" height="${FOTO}" xlink:href="data:image/jpeg;base64,${avatar}" />
+  <g clip-path="url(#foto)">${DETECCOES.map((d) => deteccao(d, t)).join('')}
+  </g>
 </svg>
 `
 }
 
-const files = [
-  ['header.svg', header()],
-  sectionTitle('sobre.svg', 'sobre mim'),
-  sectionTitle('projetos.svg', 'projetos em destaque'),
-  sectionTitle('stack.svg', 'linguagens e ferramentas', C.accent2),
-  sectionTitle('github.svg', 'atividade no github'),
-  ['footer.svg', footer()],
-]
-for (const [name, svg] of files) writeFileSync(`assets/${name}`, svg)
-console.log('gerados:', files.map((f) => f[0]).join(', '))
+for (const tema of Object.keys(TEMAS)) {
+  const arquivo = `assets/topo-${tema}.svg`
+  const svg = topo(tema)
+  writeFileSync(raiz(`./${arquivo}`), svg)
+  console.log(`${arquivo}  ${(Buffer.byteLength(svg) / 1024).toFixed(1)} KB`)
+}
